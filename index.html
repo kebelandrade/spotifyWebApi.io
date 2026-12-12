@@ -5,52 +5,184 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black">
-<title>Control Spotify</title>
+<title>Tablero</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/leaflet.min.css">
 <style>
-body{margin:0;padding:20px;background:#000;color:#fff;text-align:center;font-family:-apple-system,Helvetica,Arial,sans-serif}
-#caratula{width:300px;height:300px;max-width:80%;background:#222;border-radius:12px}
-#titulo{font-size:34px;font-weight:bold;margin:16px 0 4px}
-#artista,#donde{color:#aaa;font-size:22px;min-height:28px}
-button{min-width:150px;height:80px;margin:12px 8px;font-size:28px;border:0;border-radius:40px;background:#2a2a2a;color:#fff}
-#play,#entrar{background:#1db954;color:#000}
-input,textarea{width:90%;max-width:600px;font-size:18px;padding:10px;border-radius:8px;border:0;box-sizing:border-box}
-#estado{color:#ffb020;font-size:18px;margin-top:14px}
-.oculto{display:none}
+html,body{margin:0;padding:0;height:100%;overflow:hidden;background:#000;color:#fff;font-family:-apple-system,Helvetica,Arial,sans-serif}
+#mapa{position:absolute;top:0;bottom:0;left:0;right:320px;background:#222}
+#waze{position:absolute;top:0;left:0;bottom:0;right:320px;display:none;background:#222}
+#waze iframe{width:100%;height:100%;border:0}
+#panel{position:absolute;top:0;bottom:0;right:0;width:320px;text-align:center;background:#000;overflow:auto}
+#hora{font-size:40px;margin-top:8px}
+#vel{font-size:96px;font-weight:bold;line-height:1}
+.u{color:#aaa;font-size:22px}
+.d{font-size:24px;margin-top:6px}
+button{width:280px;height:60px;margin-top:14px;font-size:22px;border:0;border-radius:12px;background:#2a2a2a;color:#fff}
+#estado{color:#ffb020;font-size:18px;margin:14px 10px}
+#musica{margin:10px;padding:10px;background:#181818;border-radius:12px}
+#caratula{width:90px;height:90px;background:#222;border-radius:8px}
+#titulo{font-size:22px;font-weight:bold;margin-top:6px}
+#artista{color:#aaa;font-size:18px}
+#musica button{width:30%;margin:8px 1% 0;font-size:24px}
+#avisoMusica{color:#ffb020;font-size:15px}
+.noche .leaflet-tile{-webkit-filter:invert(1) hue-rotate(180deg) brightness(.9)}
+@media (orientation:portrait){
+#mapa,#waze{right:0;bottom:45%}
+#panel{top:55%;width:100%}
+#hora{font-size:32px;margin-top:8px}
+#vel{font-size:100px;margin-top:0}
+.d{font-size:24px;margin-top:4px}
+button{width:30%;margin:8px 1%}
+}
 </style>
 </head>
 <body>
-<div id="config" class="oculto">
-  <h2>Conectar Spotify (hazlo en tu computadora)</h2>
-  <p>En la app que crees en developer.spotify.com, pon esta Redirect URI:</p>
-  <p id="uri"></p>
-  <input id="cid" placeholder="Pega aquí tu Client ID" autocapitalize="off" autocorrect="off">
-  <br><button id="entrar">Conectar</button>
+<div id="mapa"></div>
+<div id="waze"></div>
+<div id="panel">
+  <div id="hora">--:--</div>
+  <div id="musica">
+    <img id="caratula" alt="">
+    <div id="titulo">Spotify</div>
+    <div id="artista"></div>
+    <button id="prev">&#9664;&#9664;</button><button id="play">&#9654;</button><button id="next">&#9654;&#9654;</button>
+    <div id="avisoMusica"></div>
+  </div>
+  <div id="vel">0</div>
+  <div class="u">km/h</div>
+  <div class="d"><span id="dist">0.0</span> <span class="u">km recorridos</span></div>
+  <div class="d"><span id="max">0</span> <span class="u">km/h máx.</span></div>
+  <div class="d"><span id="rumbo">--</span> <span class="u">rumbo</span></div>
+  <button id="trafico">Ver tráfico</button>
+  <button id="centrar">Centrar mapa</button>
+  <button id="noche">Día / Noche</button>
+  <button id="reiniciar">Reiniciar viaje</button>
+  <div id="estado">Buscando ubicación…</div>
 </div>
-<div id="enlazar" class="oculto">
-  <h2>Listo. Abre este enlace en tu iPad</h2>
-  <p>Envíatelo por correo. Es privado: da control de tu reproducción. No lo compartas y borra el correo después.</p>
-  <textarea id="enlace" rows="6" readonly></textarea>
-</div>
-<div id="player" class="oculto">
-  <img id="caratula" alt="">
-  <div id="titulo">Sin música</div>
-  <div id="artista"></div>
-  <div id="donde"></div>
-  <button id="prev">Anterior</button>
-  <button id="play">Reproducir</button>
-  <button id="next">Siguiente</button>
-</div>
-<div id="estado"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/leaflet.min.js"></script>
 <script>
 (function () {
   function el(id) { return document.getElementById(id); }
-  function ver(id) { el(id).className = ''; }
-  function aviso(t) { el('estado').textContent = t || ''; }
-  function leer(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
-  function guardar(k, v) { try { localStorage.setItem(k, v); } catch (e) { aviso('Safari no puede guardar datos. Desactiva la navegación privada.'); } }
+  var seguir = true, mapa = null, marca = null, anterior = null, total = 0, maxima = 0;
 
-  var base = location.href.split('#')[0].split('?')[0];
+  function reloj() {
+    var d = new Date(), m = d.getMinutes();
+    el('hora').textContent = d.getHours() + ':' + (m < 10 ? '0' : '') + m;
+  }
+  reloj();
+  setInterval(reloj, 1000);
+
+  if (window.L) {
+    mapa = L.map('mapa').setView([14.6349, -90.5069], 14);
+    L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19, attribution: '© OpenStreetMap'
+    }).addTo(mapa);
+    mapa.on('dragstart', function () { seguir = false; });
+  } else {
+    el('mapa').textContent = 'No se pudo cargar el mapa. Revisa el internet.';
+  }
+
+  function metros(a, b) {
+    var r = Math.PI / 180;
+    var x = (b.longitude - a.longitude) * r * Math.cos((a.latitude + b.latitude) * r / 2);
+    var y = (b.latitude - a.latitude) * r;
+    return Math.sqrt(x * x + y * y) * 6371000;
+  }
+
+  function posicion(p) {
+    var c = p.coords, aqui = [c.latitude, c.longitude];
+    var kmh = null;
+    if (c.speed !== null && c.speed >= 0) { kmh = c.speed * 3.6; }
+
+    if (c.accuracy <= 50) {
+      if (!anterior) {
+        anterior = { c: c, t: p.timestamp };
+      } else {
+        var m = metros(anterior.c, c), s = (p.timestamp - anterior.t) / 1000;
+        if (m > 10 && s > 0) {
+          total += m;
+          if (kmh === null) { kmh = m / s * 3.6; }
+          anterior = { c: c, t: p.timestamp };
+        }
+      }
+    }
+    if (kmh !== null && kmh < 250) {
+      el('vel').textContent = Math.round(kmh);
+      if (c.accuracy <= 50 && kmh > maxima) { maxima = kmh; }
+    } else if (anterior && p.timestamp - anterior.t > 5000) {
+      el('vel').textContent = '0';
+    }
+    el('dist').textContent = (total / 1000).toFixed(1);
+    el('max').textContent = Math.round(maxima);
+    if (c.heading !== null && !isNaN(c.heading)) {
+      el('rumbo').textContent = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO'][Math.round(c.heading / 45) % 8];
+    }
+    el('estado').textContent = 'Precisión: ' + Math.round(c.accuracy) + ' m';
+
+    if (mapa) {
+      if (!marca) {
+        marca = L.circleMarker(aqui, { radius: 11, color: '#fff', weight: 3, fillColor: '#007aff', fillOpacity: 1 }).addTo(mapa);
+        mapa.setView(aqui, 17);
+      } else {
+        marca.setLatLng(aqui);
+        if (seguir) { mapa.panTo(aqui); }
+      }
+    }
+  }
+
+  function fallo(e) {
+    el('estado').textContent = e.code === 1
+      ? 'Permite la ubicación en Ajustes > Privacidad > Localización.'
+      : 'Sin señal de ubicación todavía…';
+  }
+
+  if (navigator.geolocation) {
+    navigator.geolocation.watchPosition(posicion, fallo, { enableHighAccuracy: true, maximumAge: 1000, timeout: 20000 });
+  } else {
+    el('estado').textContent = 'Este navegador no permite ubicación.';
+  }
+
+  el('trafico').onclick = function () {
+    var w = el('waze');
+    if (w.style.display === 'block') {
+      w.style.display = 'none';
+      w.innerHTML = '';
+      this.textContent = 'Ver tráfico';
+      return;
+    }
+    var c = marca ? marca.getLatLng() : { lat: 14.6349, lng: -90.5069 };
+    w.innerHTML = '<iframe src="https://embed.waze.com/iframe?zoom=15&lat=' + c.lat + '&lon=' + c.lng + '&pin=1"></iframe>';
+    w.style.display = 'block';
+    this.textContent = 'Volver al mapa';
+  };
+  el('centrar').onclick = function () {
+    seguir = true;
+    if (mapa && marca) { mapa.setView(marca.getLatLng(), 17); }
+  };
+  el('noche').onclick = function () {
+    el('mapa').classList.toggle('noche');
+  };
+  el('reiniciar').onclick = function () {
+    total = 0; maxima = 0; anterior = null;
+    el('dist').textContent = '0.0';
+    el('max').textContent = '0';
+  };
+  window.addEventListener('resize', function () { if (mapa) { mapa.invalidateSize(); } });
+}());
+</script>
+<script>
+(function () {
+  function el(id) { return document.getElementById(id); }
+  function aviso(t) { el('avisoMusica').textContent = t || ''; }
+  function leer(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function guardar(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
   var acceso = null, vence = 0, sonando = false;
+  var enlace = location.hash.match(/^#cid=([^&]+)&rt=(.+)$/);
+  if (enlace) {
+    guardar('cid', decodeURIComponent(enlace[1]));
+    guardar('rt', decodeURIComponent(enlace[2]));
+  }
+  if (!leer('rt')) { aviso('Conecta Spotify con spotify.html'); return; }
 
   function pedir(metodo, url, cuerpo, token, listo) {
     var x = new XMLHttpRequest();
@@ -65,32 +197,26 @@ input,textarea{width:90%;max-width:600px;font-size:18px;padding:10px;border-radi
     x.onerror = function () { listo(0, null); };
     x.send(cuerpo || null);
   }
-
   function token(listo) {
     if (acceso && Date.now() < vence) { listo(acceso); return; }
     pedir('POST', 'https://accounts.spotify.com/api/token',
       'grant_type=refresh_token&refresh_token=' + encodeURIComponent(leer('rt')) + '&client_id=' + encodeURIComponent(leer('cid')),
       null, function (s, d) {
-        if (s !== 200 || !d) {
-          aviso(s === 0 ? 'Sin conexión con Spotify.' : 'La conexión venció. Vuelve a enlazar desde la computadora.');
-          return;
-        }
+        if (s !== 200 || !d) { aviso(s === 0 ? 'Sin conexión con Spotify.' : 'Vuelve a enlazar Spotify.'); return; }
         acceso = d.access_token;
         vence = Date.now() + (d.expires_in - 60) * 1000;
         if (d.refresh_token) { guardar('rt', d.refresh_token); }
         listo(acceso);
       });
   }
-
   function actualizar() {
     token(function (t) {
       pedir('GET', 'https://api.spotify.com/v1/me/player', null, t, function (s, d) {
-        if (s === 204) { aviso('Abre Spotify en tu teléfono y pon una canción.'); return; }
-        if (s !== 200 || !d) { aviso('Spotify respondió con error ' + s); return; }
+        if (s === 204) { aviso('Pon música en tu teléfono.'); return; }
+        if (s !== 200 || !d) { aviso('Error de Spotify ' + s); return; }
         aviso('');
         sonando = d.is_playing;
-        el('play').textContent = sonando ? 'Pausa' : 'Reproducir';
-        el('donde').textContent = d.device ? 'Sonando en: ' + d.device.name : '';
+        el('play').innerHTML = sonando ? '&#10074;&#10074;' : '&#9654;';
         var i = d.item;
         if (!i) { return; }
         el('titulo').textContent = i.name;
@@ -100,70 +226,20 @@ input,textarea{width:90%;max-width:600px;font-size:18px;padding:10px;border-radi
       });
     });
   }
-
   function orden(metodo, ruta) {
     token(function (t) {
       pedir(metodo, 'https://api.spotify.com/v1/me/player/' + ruta, null, t, function (s) {
-        if (s === 403) { aviso('Spotify rechazó la orden. Se necesita Premium.'); return; }
-        if (s === 404) { aviso('No hay un dispositivo activo. Abre Spotify en tu teléfono.'); return; }
+        if (s === 403) { aviso('Se necesita Premium.'); return; }
+        if (s === 404) { aviso('Abre Spotify en tu teléfono.'); return; }
         setTimeout(actualizar, 700);
       });
     });
   }
-
-  function iniciar() {
-    ver('player');
-    el('play').onclick = function () { orden('PUT', sonando ? 'pause' : 'play'); };
-    el('next').onclick = function () { orden('POST', 'next'); };
-    el('prev').onclick = function () { orden('POST', 'previous'); };
-    actualizar();
-    setInterval(actualizar, 5000);
-  }
-
-  function b64(bytes) {
-    return btoa(String.fromCharCode.apply(null, bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  }
-
-  function entrar() {
-    var id = el('cid').value.trim();
-    if (!id) { aviso('Falta el Client ID.'); return; }
-    var azar = new Uint8Array(48);
-    window.crypto.getRandomValues(azar);
-    var verificador = b64(azar);
-    guardar('cid', id);
-    guardar('ver', verificador);
-    var datos = new Uint8Array(verificador.split('').map(function (c) { return c.charCodeAt(0); }));
-    window.crypto.subtle.digest('SHA-256', datos).then(function (h) {
-      location.href = 'https://accounts.spotify.com/authorize?response_type=code&client_id=' + encodeURIComponent(id) +
-        '&scope=' + encodeURIComponent('user-read-playback-state user-modify-playback-state') +
-        '&redirect_uri=' + encodeURIComponent(base) +
-        '&code_challenge_method=S256&code_challenge=' + b64(new Uint8Array(h));
-    });
-  }
-
-  var enlace = location.hash.match(/^#cid=([^&]+)&rt=(.+)$/);
-  var codigo = location.search.match(/[?&]code=([^&]+)/);
-
-  if (enlace) {
-    guardar('cid', decodeURIComponent(enlace[1]));
-    guardar('rt', decodeURIComponent(enlace[2]));
-    iniciar();
-  } else if (codigo) {
-    pedir('POST', 'https://accounts.spotify.com/api/token',
-      'grant_type=authorization_code&code=' + codigo[1] + '&redirect_uri=' + encodeURIComponent(base) +
-      '&client_id=' + encodeURIComponent(leer('cid')) + '&code_verifier=' + leer('ver'),
-      null, function (s, d) {
-        if (s !== 200 || !d) { aviso('No se pudo conectar (error ' + s + '). Recarga sin el código e intenta otra vez.'); return; }
-        ver('enlazar');
-        el('enlace').value = base + '#cid=' + encodeURIComponent(leer('cid')) + '&rt=' + encodeURIComponent(d.refresh_token);
-      });
-  } else if (leer('rt')) {
-    iniciar();
-  } else {
-    ver('config');
-    el('uri').textContent = base;
-    el('entrar').onclick = entrar;
-  }
+  el('play').onclick = function () { orden('PUT', sonando ? 'pause' : 'play'); };
+  el('next').onclick = function () { orden('POST', 'next'); };
+  el('prev').onclick = function () { orden('POST', 'previous'); };
+  actualizar();
+  setInterval(actualizar, 5000);
 }());
 </script>
 </body>
