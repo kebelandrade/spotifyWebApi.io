@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<title>Control Spotify</title>
+<style>
+body{margin:0;padding:20px;background:#000;color:#fff;text-align:center;font-family:-apple-system,Helvetica,Arial,sans-serif}
+#caratula{width:300px;height:300px;max-width:80%;background:#222;border-radius:12px}
+#titulo{font-size:34px;font-weight:bold;margin:16px 0 4px}
+#artista,#donde{color:#aaa;font-size:22px;min-height:28px}
+button{min-width:150px;height:80px;margin:12px 8px;font-size:28px;border:0;border-radius:40px;background:#2a2a2a;color:#fff}
+#play,#entrar{background:#1db954;color:#000}
+input,textarea{width:90%;max-width:600px;font-size:18px;padding:10px;border-radius:8px;border:0;box-sizing:border-box}
+#estado{color:#ffb020;font-size:18px;margin-top:14px}
+.oculto{display:none}
+</style>
+</head>
+<body>
+<div id="config" class="oculto">
+  <h2>Conectar Spotify (hazlo en tu computadora)</h2>
+  <p>En la app que crees en developer.spotify.com, pon esta Redirect URI:</p>
+  <p id="uri"></p>
+  <input id="cid" placeholder="Pega aquí tu Client ID" autocapitalize="off" autocorrect="off">
+  <br><button id="entrar">Conectar</button>
+</div>
+<div id="enlazar" class="oculto">
+  <h2>Listo. Abre este enlace en tu iPad</h2>
+  <p>Envíatelo por correo. Es privado: da control de tu reproducción. No lo compartas y borra el correo después.</p>
+  <textarea id="enlace" rows="6" readonly></textarea>
+</div>
+<div id="player" class="oculto">
+  <img id="caratula" alt="">
+  <div id="titulo">Sin música</div>
+  <div id="artista"></div>
+  <div id="donde"></div>
+  <button id="prev">Anterior</button>
+  <button id="play">Reproducir</button>
+  <button id="next">Siguiente</button>
+</div>
+<div id="estado"></div>
+<script>
+(function () {
+  function el(id) { return document.getElementById(id); }
+  function ver(id) { el(id).className = ''; }
+  function aviso(t) { el('estado').textContent = t || ''; }
+  function leer(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function guardar(k, v) { try { localStorage.setItem(k, v); } catch (e) { aviso('Safari no puede guardar datos. Desactiva la navegación privada.'); } }
+
+  var base = location.href.split('#')[0].split('?')[0];
+  var acceso = null, vence = 0, sonando = false;
+
+  function pedir(metodo, url, cuerpo, token, listo) {
+    var x = new XMLHttpRequest();
+    x.open(metodo, url, true);
+    if (token) { x.setRequestHeader('Authorization', 'Bearer ' + token); }
+    if (cuerpo) { x.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded'); }
+    x.onload = function () {
+      var d = null;
+      try { d = JSON.parse(x.responseText); } catch (e) {}
+      listo(x.status, d);
+    };
+    x.onerror = function () { listo(0, null); };
+    x.send(cuerpo || null);
+  }
+
+  function token(listo) {
+    if (acceso && Date.now() < vence) { listo(acceso); return; }
+    pedir('POST', 'https://accounts.spotify.com/api/token',
+      'grant_type=refresh_token&refresh_token=' + encodeURIComponent(leer('rt')) + '&client_id=' + encodeURIComponent(leer('cid')),
+      null, function (s, d) {
+        if (s !== 200 || !d) {
+          aviso(s === 0 ? 'Sin conexión con Spotify.' : 'La conexión venció. Vuelve a enlazar desde la computadora.');
+          return;
+        }
+        acceso = d.access_token;
+        vence = Date.now() + (d.expires_in - 60) * 1000;
+        if (d.refresh_token) { guardar('rt', d.refresh_token); }
+        listo(acceso);
+      });
+  }
+
+  function actualizar() {
+    token(function (t) {
+      pedir('GET', 'https://api.spotify.com/v1/me/player', null, t, function (s, d) {
+        if (s === 204) { aviso('Abre Spotify en tu teléfono y pon una canción.'); return; }
+        if (s !== 200 || !d) { aviso('Spotify respondió con error ' + s); return; }
+        aviso('');
+        sonando = d.is_playing;
+        el('play').textContent = sonando ? 'Pausa' : 'Reproducir';
+        el('donde').textContent = d.device ? 'Sonando en: ' + d.device.name : '';
+        var i = d.item;
+        if (!i) { return; }
+        el('titulo').textContent = i.name;
+        el('artista').textContent = i.artists ? i.artists.map(function (a) { return a.name; }).join(', ') : '';
+        var img = i.album && i.album.images[0];
+        if (img && el('caratula').src !== img.url) { el('caratula').src = img.url; }
+      });
+    });
+  }
+
+  function orden(metodo, ruta) {
+    token(function (t) {
+      pedir(metodo, 'https://api.spotify.com/v1/me/player/' + ruta, null, t, function (s) {
+        if (s === 403) { aviso('Spotify rechazó la orden. Se necesita Premium.'); return; }
+        if (s === 404) { aviso('No hay un dispositivo activo. Abre Spotify en tu teléfono.'); return; }
+        setTimeout(actualizar, 700);
+      });
+    });
+  }
+
+  function iniciar() {
+    ver('player');
+    el('play').onclick = function () { orden('PUT', sonando ? 'pause' : 'play'); };
+    el('next').onclick = function () { orden('POST', 'next'); };
+    el('prev').onclick = function () { orden('POST', 'previous'); };
+    actualizar();
+    setInterval(actualizar, 5000);
+  }
+
+  function b64(bytes) {
+    return btoa(String.fromCharCode.apply(null, bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  }
+
+  function entrar() {
+    var id = el('cid').value.trim();
+    if (!id) { aviso('Falta el Client ID.'); return; }
+    var azar = new Uint8Array(48);
+    window.crypto.getRandomValues(azar);
+    var verificador = b64(azar);
+    guardar('cid', id);
+    guardar('ver', verificador);
+    var datos = new Uint8Array(verificador.split('').map(function (c) { return c.charCodeAt(0); }));
+    window.crypto.subtle.digest('SHA-256', datos).then(function (h) {
+      location.href = 'https://accounts.spotify.com/authorize?response_type=code&client_id=' + encodeURIComponent(id) +
+        '&scope=' + encodeURIComponent('user-read-playback-state user-modify-playback-state') +
+        '&redirect_uri=' + encodeURIComponent(base) +
+        '&code_challenge_method=S256&code_challenge=' + b64(new Uint8Array(h));
+    });
+  }
+
+  var enlace = location.hash.match(/^#cid=([^&]+)&rt=(.+)$/);
+  var codigo = location.search.match(/[?&]code=([^&]+)/);
+
+  if (enlace) {
+    guardar('cid', decodeURIComponent(enlace[1]));
+    guardar('rt', decodeURIComponent(enlace[2]));
+    iniciar();
+  } else if (codigo) {
+    pedir('POST', 'https://accounts.spotify.com/api/token',
+      'grant_type=authorization_code&code=' + codigo[1] + '&redirect_uri=' + encodeURIComponent(base) +
+      '&client_id=' + encodeURIComponent(leer('cid')) + '&code_verifier=' + leer('ver'),
+      null, function (s, d) {
+        if (s !== 200 || !d) { aviso('No se pudo conectar (error ' + s + '). Recarga sin el código e intenta otra vez.'); return; }
+        ver('enlazar');
+        el('enlace').value = base + '#cid=' + encodeURIComponent(leer('cid')) + '&rt=' + encodeURIComponent(d.refresh_token);
+      });
+  } else if (leer('rt')) {
+    iniciar();
+  } else {
+    ver('config');
+    el('uri').textContent = base;
+    el('entrar').onclick = entrar;
+  }
+}());
+</script>
+</body>
+</html>
